@@ -1,0 +1,115 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+
+```{r}
+library("tidyverse")
+library("deconvMe")
+library("immunedeconv")
+setwd("~/Documents/IntegrationMethRNADeconv/")
+```
+
+Load data
+
+```{r}
+source('deconvMe_analysis/utils.R')
+
+# Read processed data 
+## metadata y facs
+metayfacs <- read_csv('28563854/meta_flow.csv')
+facs <- dplyr::select(metayfacs, ID, 5:21)
+meta <-  dplyr::select(metayfacs, 1:4)
+
+# omics data
+tpm_matrix <- read_csv('28563854/tpm.csv') %>% column_to_rownames("...1")
+meth_matrix <- read_csv("28563854/meth.csv") %>% column_to_rownames("...1")
+unmeth_matrix <- read_csv("28563854/unmeth.csv") %>% column_to_rownames("...1")
+
+meth_matrix_complete <- meth_matrix[complete.cases(cbind(meth_matrix, unmeth_matrix)),]
+unmeth_matrix_complete <- unmeth_matrix[complete.cases(cbind(meth_matrix, unmeth_matrix)),]
+
+methyl_set <- minfi::MethylSet(Meth = meth_matrix_complete, 
+                               Unmeth = unmeth_matrix_complete, 
+                               preprocessMethod = 'PreprocessRaw')
+methyl_set$Sex <- meta$gender
+```
+
+```{r}
+# Run deconvMe
+
+methylresolver <- deconvMe::deconvolute(methyl_set = methyl_set, method = 'methylresolver', doPar = T, numCores = 8, alpha = 1) |> data.frame(check.names = F)
+
+epidish <- deconvMe::deconvolute(methyl_set = methyl_set, method = 'epidish', reference = 'blood', maxit= 100) |> data.frame(check.names = F)
+
+methylcc <- deconvMe::deconvolute(methyl_set = methyl_set, method = 'methylcc', array = 'EPIC') |> data.frame(check.names = F)
+
+# houseman <- deconvMe::deconvolute(methyl_set = methyl_set, method = 'houseman', array = 'EPIC', compositeCellType = 'Blood', referencePlatform = 'IlluminaHumanMethylationEPIC') |> data.frame(check.names = F) #! Error: 'preprocessQuantile()' only supports matrix-backed minfi objects.
+
+methatlas <- deconvMe::deconvolute(methyl_set = methyl_set, method = 'methatlas', use_epic_reference=T) |> data.frame(check.names = F)
+
+```
+nice, now, can I figure out which genes come from which celltype?
+```{r}
+signature_sm <- deconvMe::get_epidish_signature_matrix()
+# signature_sm <- deconvMe::get_methatlas_signature_matrix()
+# signature_sm <- deconvMe::get_methylresolver_signature_matrix()
+
+ sample_n(signature_sm, size = 5) %>% 
+   pivot_longer(-CpGs, names_to = "celltypes") %>% 
+   ggplot(aes(x=celltypes, y=value, colour = CpGs)) +
+   geom_point(position=position_dodge(width=.1)) +
+   geom_line(aes(group = CpGs)) + 
+   scale_x_discrete(guide = guide_axis(angle = 90))
+
+ signature_sm  %>% 
+   pivot_longer(-CpGs, names_to = "celltypes") %>% 
+   ggplot(aes(x=celltypes, y=value)) +
+   geom_violin() +
+   scale_x_discrete(guide = guide_axis(angle = 90))
+
+filter_by = 0.5
+signature_sm  %>% 
+   pivot_longer(-CpGs, names_to = "celltypes") %>% 
+   dplyr::filter(value > filter_by) %>%
+   ggplot(aes(x = celltypes)) +
+   geom_bar(
+     stat = 'count') +
+  labs(title = paste0("above ", filter_by))
+       
+# asses specificity
+summary_CpGs = signature_sm  %>% 
+   pivot_longer(-CpGs, names_to = "celltypes") %>% 
+   dplyr::filter(value > filter_by) %>%
+  group_by(CpGs) %>% 
+  summarise(n = n())
+
+paste0(as.integer((sum(summary_CpGs$n == 1)/nrow(summary_CpGs)*100)), "% of CpGs unique of celltype")
+paste0(round(mean(summary_CpGs$n),2), " is the average number of celltypes per CpG")
+paste0(round(median(summary_CpGs$n),2), " is the median number of celltypes per CpG")
+
+
+  
+
+```
+
+```{r}
+# save.image("results/checkpoint20251202.RData")
+load("results/checkpoint20251202.RData")
+```
+
+Now RNA deconvolution
+
+```{r}
+#### Run immunedeconv ####
+
+quantiseq <- immunedeconv::deconvolute(gene_expression = tpm_matrix, method = 'quantiseq', tumor = F, arrays = F, scale_mrna = T)
+
+epic <- immunedeconv::deconvolute(gene_expression = tpm_matrix, method = 'epic', tumor = F, arrays = F, scale_mrna = T)
+
+immunedeconv::set_cibersort_binary('~/tools_index/cibersort/CIBERSORT.R')
+immunedeconv::set_cibersort_mat('~/tools_index/cibersort/LM22.txt')
+cibersort <- immunedeconv::deconvolute(gene_expression = tpm_matrix, method = 'cibersort', tumor = F, arrays = F, scale_mrna = T)
+
+```
