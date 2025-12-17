@@ -50,6 +50,11 @@ methylcc <- deconvMe::deconvolute(methyl_set = methyl_set, method = 'methylcc', 
 methatlas <- deconvMe::deconvolute(methyl_set = methyl_set, method = 'methatlas', use_epic_reference=T) |> data.frame(check.names = F)
 
 ```
+
+```{r}
+# save.image("results/checkpoint20251202.RData")
+load("results/checkpoint20251202.RData")
+```
 nice, now, can I figure out which genes come from which celltype?
 ```{r}
 signature_sm <- deconvMe::get_epidish_signature_matrix()
@@ -72,7 +77,7 @@ signature_sm <- deconvMe::get_epidish_signature_matrix()
 filter_by = 0.5
 signature_sm  %>% 
    pivot_longer(-CpGs, names_to = "celltypes") %>% 
-   dplyr::filter(value > filter_by) %>%
+   dplyr::filter(value < filter_by) %>%
    ggplot(aes(x = celltypes)) +
    geom_bar(
      stat = 'count') +
@@ -89,14 +94,40 @@ paste0(as.integer((sum(summary_CpGs$n == 1)/nrow(summary_CpGs)*100)), "% of CpGs
 paste0(round(mean(summary_CpGs$n),2), " is the average number of celltypes per CpG")
 paste0(round(median(summary_CpGs$n),2), " is the median number of celltypes per CpG")
 
-
-  
-
 ```
-
+Lets export the decided datasets in a Genome coordinatre format so Emilie can give me the regions in contact
 ```{r}
-# save.image("results/checkpoint20251202.RData")
-load("results/checkpoint20251202.RData")
+
+# Load data & explore coverage
+# manifesto_epic <- read_tsv("src/EPICv2.hg38.manifest.tsv")  # NO names straight in common
+# manifesto_epic <- read_tsv("src/EPIC+.hg38.manifest.tsv") # NO names straight in common
+# manifesto_epic <- read_tsv("src/EPIC.hg38.manifest.tsv") # 0.9459459
+manifesto_epic <- read_tsv("src/EPIC.hg19.manifest.tsv") # 0.9459459
+signature_epidish <- deconvMe::get_epidish_signature_matrix()
+
+perc_cov = sum(signature_epidish$CpGs %in% manifesto_epic$Probe_ID)/nrow(signature_epidish)
+
+# Get gene coordinate CpGs
+filter_by = 0.5
+
+
+signature_epidish_bellow05 <- signature_epidish  %>% 
+   pivot_longer(-CpGs, names_to = "celltypes") %>% 
+    dplyr::rename(Probe_ID = "CpGs") %>% 
+  left_join (dplyr::select(manifesto_epic,
+              Probe_ID, CpG_chrm, CpG_beg, CpG_end)) %>% 
+  dplyr::relocate(Probe_ID, CpG_chrm, CpG_beg, CpG_end) %>% 
+   dplyr::filter(value < filter_by)
+
+
+ggplot(signature_epidish_bellow05, aes(x = celltypes)) +
+   geom_bar(
+     stat = 'count') +
+  labs(title = paste0("above ", filter_by))
+
+# Export
+write_tsv(signature_epidish_above05, "results/signature_epidish_bellow05.tsv")
+
 ```
 
 Now RNA deconvolution
